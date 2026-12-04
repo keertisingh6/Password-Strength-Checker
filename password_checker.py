@@ -1,14 +1,17 @@
-"""Command-line password strength checker.
+"""Advanced command-line password analyzer powered by zxcvbn.
 
-This is an educational tool. It does not estimate real-world crack time or
-check passwords against online breach databases.
+The tool evaluates passwords locally. It does not store or transmit them.
+The original educational 7-point rubric is retained for comparison.
 """
 
 import string
 from getpass import getpass
 from pathlib import Path
 
+from zxcvbn import zxcvbn
+
 COMMON_PASSWORD_FILE = Path(__file__).with_name("common.txt")
+ZXCVBN_MAX_LENGTH = 72
 
 
 def load_common_passwords(file_path=COMMON_PASSWORD_FILE):
@@ -21,16 +24,40 @@ def load_common_passwords(file_path=COMMON_PASSWORD_FILE):
 
 
 def evaluate_password(password, common_passwords=None):
-    """Return a score, strength label, detected features, and improvement tips."""
+    """Return legacy and zxcvbn assessments without returning the password."""
     if not password:
         return {
+            "valid": False,
             "score": 0,
             "strength": "Invalid",
+            "advanced_score": 0,
+            "advanced_strength": "Invalid",
             "common": False,
             "length": 0,
             "character_types": 0,
             "checks": {},
+            "warning": "",
             "feedback": ["Enter a password; an empty password cannot be evaluated."],
+            "crack_times": {},
+        }
+
+    if len(password) > ZXCVBN_MAX_LENGTH:
+        return {
+            "valid": False,
+            "score": 0,
+            "strength": "Not evaluated",
+            "advanced_score": 0,
+            "advanced_strength": "Not evaluated",
+            "common": False,
+            "length": len(password),
+            "character_types": 0,
+            "checks": {},
+            "warning": "",
+            "feedback": [
+                f"For this demo, enter no more than {ZXCVBN_MAX_LENGTH} characters "
+                "so the full password can be analyzed without truncation."
+            ],
+            "crack_times": {},
         }
 
     checks = {
@@ -50,95 +77,127 @@ def evaluate_password(password, common_passwords=None):
         and password.casefold() in common_passwords
     )
 
+    # zxcvbn uses pattern matching and dictionaries to estimate guessability.
+    advanced = zxcvbn(password, max_length=ZXCVBN_MAX_LENGTH)
+    advanced_score = advanced["score"]
+    advanced_labels = {
+        0: "Very Weak",
+        1: "Weak",
+        2: "Fair",
+        3: "Strong",
+        4: "Very Strong",
+    }
+
+    # Preserve the original project's simple 7-point score.
+    legacy_score = 0
+    if length > 8:
+        legacy_score += 1
+    if length > 12:
+        legacy_score += 1
+    if length > 17:
+        legacy_score += 1
+    if length > 20:
+        legacy_score += 1
+    if character_types > 1:
+        legacy_score += 1
+    if character_types > 2:
+        legacy_score += 1
+    if character_types > 3:
+        legacy_score += 1
+
+    if is_common:
+        legacy_score = 0
+
+    if legacy_score < 4:
+        legacy_strength = "Quite Weak"
+    elif legacy_score == 4:
+        legacy_strength = "Okay"
+    elif legacy_score < 6:
+        legacy_strength = "Pretty Good"
+    else:
+        legacy_strength = "Strong"
+
     feedback = []
     if is_common:
         feedback.append(
             "This password appears in the local common-password list. "
             "Choose a different, unique password."
         )
-        return {
-            "score": 0,
-            "strength": "Very Weak",
-            "common": True,
-            "length": length,
-            "character_types": character_types,
-            "checks": checks,
-            "feedback": feedback,
-        }
 
-    # Length contributes up to 4 points, preserving the original project rubric.
-    score = 0
-    if length > 8:
-        score += 1
-    if length > 12:
-        score += 1
-    if length > 17:
-        score += 1
-    if length > 20:
-        score += 1
+    if advanced.get("feedback", {}).get("warning"):
+        feedback.append(advanced["feedback"]["warning"])
 
-    # Character variety contributes up to 3 points.
-    if character_types > 1:
-        score += 1
-    if character_types > 2:
-        score += 1
-    if character_types > 3:
-        score += 1
+    feedback.extend(advanced.get("feedback", {}).get("suggestions", []))
 
     if length < 12:
-        feedback.append("Use at least 12 characters; a longer passphrase is even better.")
-    if not checks["uppercase"]:
-        feedback.append("Add an uppercase letter (A–Z).")
-    if not checks["lowercase"]:
-        feedback.append("Add a lowercase letter (a–z).")
-    if not checks["numbers"]:
-        feedback.append("Consider including a number (0–9).")
-    if not checks["special"]:
-        feedback.append("Consider including a special character (for example, ! or #).")
-    if not feedback:
-        feedback.append("Good mix of length and character types. Keep it unique and do not reuse it.")
+        feedback.append("Consider using a longer passphrase of at least 12 characters.")
 
-    if score < 4:
-        strength = "Quite Weak"
-    elif score == 4:
-        strength = "Okay"
-    elif score < 6:
-        strength = "Pretty Good"
-    else:
-        strength = "Strong"
+    if not feedback:
+        feedback.append(
+            "No specific weakness was detected. Use a unique password and "
+            "never reuse it across accounts."
+        )
 
     if common_passwords is None:
         feedback.insert(
             0,
-            "Note: common.txt was not found, so the common-password check was skipped.",
+            "Note: common.txt was not found, so the local common-password check was skipped.",
         )
 
     return {
-        "score": score,
-        "strength": strength,
-        "common": False,
+        "valid": True,
+        "score": legacy_score,
+        "strength": legacy_strength,
+        "advanced_score": advanced_score,
+        "advanced_strength": advanced_labels[advanced_score],
+        "common": is_common,
         "length": length,
         "character_types": character_types,
         "checks": checks,
-        "feedback": feedback,
+        "warning": advanced.get("feedback", {}).get("warning", ""),
+        "feedback": list(dict.fromkeys(feedback)),
+        "crack_times": advanced.get("crack_times_display", {}),
     }
 
 
 def display_result(result):
-    """Print the evaluation without printing the password itself."""
-    print("\n--- Password Strength Report ---")
+    """Print the report without revealing the entered password."""
+    print("\n--- Advanced Password Security Report ---")
+    if not result["valid"]:
+        print("Password could not be evaluated.")
+        for item in result["feedback"]:
+            print(f"- {item}")
+        return
+
     print(f"Password length: {result['length']} characters")
     print(f"Character categories used: {result['character_types']} / 4")
-    print(f"Strength: {result['strength']}")
-    print(f"Score: {result['score']} / 7")
-    print("\nFeedback:")
+    print(
+        f"Original project score: {result['score']} / 7 "
+        f"({result['strength']})"
+    )
+    print(
+        f"Advanced zxcvbn score: {result['advanced_score']} / 4 "
+        f"({result['advanced_strength']})"
+    )
+    print(f"Found in local common-password list: {'Yes' if result['common'] else 'No'}")
+
+    if result["warning"]:
+        print(f"Warning: {result['warning']}")
+
+    print("\nSuggestions:")
     for item in result["feedback"]:
         print(f"- {item}")
 
+    if result["crack_times"]:
+        print("\nEstimated attack times (modelled scenarios):")
+        for scenario, estimate in result["crack_times"].items():
+            label = scenario.replace("_", " ")
+            print(f"- {label}: {estimate}")
+
 
 def main():
-    print("Password Strength Checker")
-    print("Your password is evaluated locally and is not displayed.")
+    print("Advanced Password Strength Checker")
+    print("Analysis runs locally. Your password is not displayed or saved.")
     password = getpass("Enter a password: ")
     result = evaluate_password(password)
     display_result(result)

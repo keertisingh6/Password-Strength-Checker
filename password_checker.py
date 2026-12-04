@@ -1,19 +1,73 @@
+"""Command-line password strength checker.
+
+This is an educational tool. It does not estimate real-world crack time or
+check passwords against online breach databases.
+"""
+
 import string
+from getpass import getpass
+from pathlib import Path
+
+COMMON_PASSWORD_FILE = Path(__file__).with_name("common.txt")
 
 
-def check_password_strength(password):
-    """Evaluate password length, character diversity, and common-password usage."""
+def load_common_passwords(file_path=COMMON_PASSWORD_FILE):
+    """Load common passwords, ignoring blank lines and letter case."""
+    try:
+        with open(file_path, "r", encoding="utf-8") as file:
+            return {line.strip().casefold() for line in file if line.strip()}
+    except FileNotFoundError:
+        return None
 
-    uppercase = any(c in string.ascii_uppercase for c in password)
-    lowercase = any(c in string.ascii_lowercase for c in password)
-    special = any(c in string.punctuation for c in password)
-    digits = any(c in string.digits for c in password)
 
+def evaluate_password(password, common_passwords=None):
+    """Return a score, strength label, detected features, and improvement tips."""
+    if not password:
+        return {
+            "score": 0,
+            "strength": "Invalid",
+            "common": False,
+            "length": 0,
+            "character_types": 0,
+            "checks": {},
+            "feedback": ["Enter a password; an empty password cannot be evaluated."],
+        }
+
+    checks = {
+        "uppercase": any(char in string.ascii_uppercase for char in password),
+        "lowercase": any(char in string.ascii_lowercase for char in password),
+        "numbers": any(char in string.digits for char in password),
+        "special": any(char in string.punctuation for char in password),
+    }
     length = len(password)
-    score = 0
-    characters = [uppercase, lowercase, special, digits]
+    character_types = sum(checks.values())
 
-    # Award points for password length.
+    if common_passwords is None:
+        common_passwords = load_common_passwords()
+
+    is_common = (
+        common_passwords is not None
+        and password.casefold() in common_passwords
+    )
+
+    feedback = []
+    if is_common:
+        feedback.append(
+            "This password appears in the local common-password list. "
+            "Choose a different, unique password."
+        )
+        return {
+            "score": 0,
+            "strength": "Very Weak",
+            "common": True,
+            "length": length,
+            "character_types": character_types,
+            "checks": checks,
+            "feedback": feedback,
+        }
+
+    # Length contributes up to 4 points, preserving the original project rubric.
+    score = 0
     if length > 8:
         score += 1
     if length > 12:
@@ -23,23 +77,7 @@ def check_password_strength(password):
     if length > 20:
         score += 1
 
-    # Reject passwords found in the supplied common-password list.
-    try:
-        with open("common.txt", "r", encoding="utf-8") as file:
-            common_passwords = {line.strip() for line in file}
-    except FileNotFoundError:
-        common_passwords = set()
-        print("Warning: common.txt was not found. Common-password checking was skipped.")
-
-    if password.casefold() in {item.casefold() for item in common_passwords}:
-        print("Password was found in a common list.")
-        print("Score: 0 out of 7")
-        return
-
-    print(f"Password length is {length}, adding {score} points")
-
-    # Award up to 3 points for using different character types.
-    character_types = sum(characters)
+    # Character variety contributes up to 3 points.
     if character_types > 1:
         score += 1
     if character_types > 2:
@@ -47,7 +85,18 @@ def check_password_strength(password):
     if character_types > 3:
         score += 1
 
-    print(f"Password has {character_types} different character types")
+    if length < 12:
+        feedback.append("Use at least 12 characters; a longer passphrase is even better.")
+    if not checks["uppercase"]:
+        feedback.append("Add an uppercase letter (A–Z).")
+    if not checks["lowercase"]:
+        feedback.append("Add a lowercase letter (a–z).")
+    if not checks["numbers"]:
+        feedback.append("Consider including a number (0–9).")
+    if not checks["special"]:
+        feedback.append("Consider including a special character (for example, ! or #).")
+    if not feedback:
+        feedback.append("Good mix of length and character types. Keep it unique and do not reuse it.")
 
     if score < 4:
         strength = "Quite Weak"
@@ -58,9 +107,42 @@ def check_password_strength(password):
     else:
         strength = "Strong"
 
-    print(f"Password strength: {strength} ({score} out of 7)")
+    if common_passwords is None:
+        feedback.insert(
+            0,
+            "Note: common.txt was not found, so the common-password check was skipped.",
+        )
+
+    return {
+        "score": score,
+        "strength": strength,
+        "common": False,
+        "length": length,
+        "character_types": character_types,
+        "checks": checks,
+        "feedback": feedback,
+    }
+
+
+def display_result(result):
+    """Print the evaluation without printing the password itself."""
+    print("\n--- Password Strength Report ---")
+    print(f"Password length: {result['length']} characters")
+    print(f"Character categories used: {result['character_types']} / 4")
+    print(f"Strength: {result['strength']}")
+    print(f"Score: {result['score']} / 7")
+    print("\nFeedback:")
+    for item in result["feedback"]:
+        print(f"- {item}")
+
+
+def main():
+    print("Password Strength Checker")
+    print("Your password is evaluated locally and is not displayed.")
+    password = getpass("Enter a password: ")
+    result = evaluate_password(password)
+    display_result(result)
 
 
 if __name__ == "__main__":
-    password = input("Enter your password: ")
-    check_password_strength(password)
+    main()
